@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Magical Particle Art - Final Project</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.4.0/p5.js"></script>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; font-family: 'Segoe UI', sans-serif; }
+        #input_video { display: none; }
+        .ui-guide {
+            position: absolute; top: 20px; left: 20px; color: #0ff;
+            background: rgba(0,0,0,0.7); padding: 15px; border-radius: 10px;
+            border: 1px solid #0ff; pointer-events: none; z-index: 10;
+        }
+        .loading-screen {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: #000; color: white; display: flex; align-items: center;
+            justify-content: center; z-index: 100; transition: 0.5s;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="loader" class="loading-screen">Menyiapkan Keajaiban... (Pastikan Kamera Aktif)</div>
+
+    <div class="ui-guide">
+        <b style="font-size: 1.2em;">✨ Interactive Hand Art</b><br>
+        🖐️ <b>Telapak Terbuka:</b> Partikel mengerubungi tangan<br>
+        ✌️ <b>Dua Jari (Peace):</b> Membentuk ❤️<br>
+        👌 <b>Gestur OK:</b> Membentuk "I LOVE YOU"<br>
+        🌌 <b>Tanpa Tangan:</b> Partikel melayang bebas
+    </div>
+
+    <video id="input_video"></video>
+
+    <script>
+        let morphParticles = [];
+        let swarmParticles = [];
+        let heartPoints = [];
+        let textPoints = [];
+        let handX = -1000, handY = -1000;
+        let mode = "WANDER";
+
+        // --- 1. COORDINATE GENERATOR ---
+        function generateShapes() {
+            // Pola Hati
+            for (let a = 0; a < TWO_PI; a += 0.05) {
+                let r = 13;
+                let x = r * 16 * pow(sin(a), 3);
+                let y = -r * (13 * cos(a) - 5 * cos(2 * a) - 2 * cos(3 * a) - cos(4 * a));
+                heartPoints.push(createVector(x, y));
+            }
+
+            // Pola Teks "I LOVE YOU" (Manual Grid agar tidak butuh font file)
+            // Huruf I
+            for(let y=-60; y<60; y+=10) textPoints.push(createVector(-200, y));
+            // Huruf L
+            for(let y=-60; y<60; y+=10) textPoints.push(createVector(-100, y));
+            for(let x=-100; x<-60; x+=10) textPoints.push(createVector(x, 60));
+            // Huruf O
+            for(let a=0; a<TWO_PI; a+=0.5) textPoints.push(createVector(cos(a)*40 + 20, sin(a)*60));
+            // Huruf V
+            for(let y=-60; y<60; y+=15) {
+                textPoints.push(createVector(100 + y/2, y));
+                textPoints.push(createVector(140 - y/2, y));
+            }
+            // Huruf U
+            for(let y=-60; y<40; y+=10) {
+                textPoints.push(createVector(200, y));
+                textPoints.push(createVector(260, y));
+            }
+            for(let a=0; a<PI; a+=0.3) textPoints.push(createVector(cos(a)*30 + 230, sin(a)*30 + 40));
+        }
+
+        // --- 2. MEDIAPIPE LOGIC ---
+        const hands = new Hands({locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+        hands.setOptions({ maxNumHands: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7 });
+        
+        hands.onResults(results => {
+            document.getElementById('loader').style.display = 'none';
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const lm = results.multiHandLandmarks[0];
+                handX = (1 - lm[8].x) * width;
+                handY = lm[8].y * height;
+
+                // Cek Gestur
+                let isIndex = lm[8].y < lm[6].y;
+                let isMiddle = lm[12].y < lm[10].y;
+                let isRing = lm[16].y < lm[14].y;
+                let thumbTip = lm[4];
+                let indexTip = lm[8];
+                let dOk = dist(thumbTip.x, thumbTip.y, indexTip.x, indexTip.y);
+
+                if (dOk < 0.05) mode = "TEXT";
+                else if (isIndex && isMiddle && !isRing) mode = "HEART";
+                else mode = "FOLLOW";
+            } else {
+                mode = "WANDER";
+            }
+        });
+
+        const camera = new Camera(document.getElementById('input_video'), {
+            onFrame: async () => { await hands.send({image: document.getElementById('input_video')}); },
+            width: 1280, height: 720
+        });
+        camera.start();
+
+        // --- 3. P5.JS ENGINE ---
+        function setup() {
+            createCanvas(windowWidth, windowHeight);
+            generateShapes();
+
+            // Partikel Morpher (Cahaya Utama)
+            for (let i = 0; i < 800; i++) {
+                morphParticles.push(new Particle(random(width), random(height), true));
+            }
+            // Partikel Swarm (Debu Latar)
+            for (let i = 0; i < 150; i++) {
+                swarmParticles.push(new Particle(random(width), random(height), false));
+            }
+        }
+
+        function draw() {
+            background(0, 50);
+
+            // Background Particles
+            swarmParticles.forEach(p => {
+                p.wander();
+                p.update();
+                p.show(80);
+            });
+
+            // Active Particles
+            morphParticles.forEach((p, i) => {
+                let target;
+                if (mode === "HEART") {
+                    let tidx = i % heartPoints.length;
+                    target = createVector(heartPoints[tidx].x + handX, heartPoints[tidx].y + handY);
+                } else if (mode === "TEXT") {
+                    let tidx = i % textPoints.length;
+                    target = createVector(textPoints[tidx].x + handX, textPoints[tidx].y + handY);
+                } else if (mode === "FOLLOW") {
+                    target = createVector(handX, handY);
+                } else {
+                    p.wander();
+                    target = null;
+                }
+
+                if (target) p.arrive(target);
+                p.update();
+                p.show(255);
+            });
+        }
+
+        class Particle {
+            constructor(x, y, isMorpher) {
+                this.pos = createVector(x, y);
+                this.vel = p5.Vector.random2D();
+                this.acc = createVector();
+                this.maxSpeed = isMorpher ? 15 : 2;
+                this.maxForce = isMorpher ? 1.5 : 0.1;
+                this.isMorpher = isMorpher;
+                this.color = isMorpher ? color(0, 255, 255) : color(200);
+            }
+
+            wander() {
+                this.acc.add(p5.Vector.random2D().mult(0.5));
+            }
+
+            arrive(target) {
+                let desired = p5.Vector.sub(target, this.pos);
+                let d = desired.mag();
+                let speed = this.maxSpeed;
+                if (d < 100) speed = map(d, 0, 100, 0, this.maxSpeed);
+                desired.setMag(speed);
+                let steer = p5.Vector.sub(desired, this.vel);
+                steer.limit(this.maxForce);
+                this.acc.add(steer);
+            }
+
+            update() {
+                this.vel.add(this.acc);
+                this.vel.limit(this.maxSpeed);
+                this.pos.add(this.vel);
+                this.acc.mult(0);
+                this.vel.mult(0.94);
+
+                if (this.pos.x < 0) this.pos.x = width;
+                if (this.pos.x > width) this.pos.x = 0;
+                if (this.pos.y < 0) this.pos.y = height;
+                if (this.pos.y > height) this.pos.y = 0;
+            }
+
+            show(alpha) {
+                strokeWeight(this.isMorpher ? 4 : 2);
+                let c = this.color;
+                stroke(red(c), green(c), blue(c), alpha);
+                point(this.pos.x, this.pos.y);
+            }
+        }
+
+        function windowResized() { resizeCanvas(windowWidth, windowHeight); }
+    </script>
+</body>
+</html>
